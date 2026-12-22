@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: SimpleHarvest
+## Notes: Gathering highlights, native interact key and a compact farming session tracker for Forever.
+## Author: SimpleAddons
+## Version: 0.1.5
+## SavedVariablesPerCharacter: SimpleHarvestDB
+## OptionalDeps: Auctionator
+SimpleHarvest.lua
