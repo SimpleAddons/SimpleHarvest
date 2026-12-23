@@ -13,6 +13,15 @@ local target = {}
 local session, cast, baseline
 local INTERACT = "INTERACTTARGET"
 local controlsPending, lastAlert, lastAlertAt = false, nil, 0
+local media = "Interface\\AddOns\\SimpleHarvest\\Media\\"
+local paper, leather, green = media .. "Parchment", media .. "LeatherButton", media .. "GreenButton"
+local serif = media .. "PT_Serif-Web-Bold.ttf"
+local ink, cream = { .025, .025, .025 }, { 1, .94, .78 }
+local EXPANDED_WIDTH, EXPANDED_HEIGHT, COMPACT_WIDTH, COMPACT_HEIGHT = 330, 334, 284, 80
+local locale = GetLocale and GetLocale()
+if locale == "koKR" or locale == "zhCN" or locale == "zhTW" or locale == "jaJP" then
+    serif = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+end
 
 local function readable(value)
     return not (issecretvalue and issecretvalue(value))
@@ -388,19 +397,18 @@ local function updateDashboard()
     panel.materials:SetText(tostring(session.materials))
     panel.value:SetText(money(session.value))
     panel.rate:SetText(elapsed >= 1 and money(session.value * 3600 / elapsed) or "0g 00s")
-    panel.breakdown:SetText(string.format("|cff42ff6bHerb %d|r  |cff409fffOre %d|r  |cffffba40Skin %d|r", session.herb, session.ore, session.skin))
+    for kind, label in pairs(panel.professionCounts) do label:SetText(tostring(session[kind])) end
+    panel.sessionState:SetText(session.started and "Running" or "Stopped")
+    panel.start.primary = not session.started
     panel.start:SetText(session.started and "Stop" or "Start")
     panel.compactStatus:SetText(string.format("%s  %s  |  %d %s", session.started and "Running" or "Stopped", timeText(elapsed), session.nodes, session.nodes == 1 and "harvest" or "harvests"))
-    if session.started then panel.compactStatus:SetTextColor(.58, .94, .52)
-    else panel.compactStatus:SetTextColor(.66, .73, .82) end
     panel.source:SetText(session.market > 0 and "Auctionator + vendor fallback" or "Vendor value until market prices available")
     if target.kind and db[target.kind] then
-        local color = palette[target.kind]
         panel.status:SetText(target.name .. (target.ready and "  ·  Ready" or "  ·  Approach"))
-        panel.status:SetTextColor(color[1], color[2], color[3])
+        panel.statusIcon:SetTexture(palette[target.kind][5])
     else
         panel.status:SetText("Interact: " .. keyText())
-        panel.status:SetTextColor(.65, .72, .82)
+        panel.statusIcon:SetTexture("Interface\\Icons\\INV_Misc_Herb_16")
     end
 end
 
@@ -533,19 +541,91 @@ local function startStop()
     updateDashboard()
 end
 
+local function panelFont(parent, size, color)
+    local label = parent:CreateFontString(nil, "OVERLAY")
+    if label:SetFont(serif, size, "") == false then label:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, "") end
+    label:SetTextColor(unpack(color or ink)); label:SetJustifyH("LEFT")
+    return label
+end
+
+local function paintButton(btn)
+    local shade = btn:IsEnabled() and (btn.pressed and .74 or btn.hovered and 1 or .96) or .60
+    local artwork = btn.primary and btn:IsEnabled() and green or leather
+    for _, texture in ipairs(btn.skin) do
+        texture:SetTexture(artwork); texture:SetVertexColor(shade, shade, shade, 1)
+    end
+    btn.caption:SetTextColor(unpack(cream))
+end
+
 local function button(parent, title, width, height, x, y, handler)
-    local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    local btn = CreateFrame("Button", nil, parent)
     btn:SetSize(width, height)
     btn:SetPoint("TOPLEFT", x, y)
+    local cap = math.min(height * .32, width / 2)
+    local left = btn:CreateTexture(nil, "BACKGROUND")
+    left:SetPoint("TOPLEFT"); left:SetPoint("BOTTOMLEFT"); left:SetWidth(cap); left:SetTexCoord(0, .045, 0, 1)
+    local right = btn:CreateTexture(nil, "BACKGROUND")
+    right:SetPoint("TOPRIGHT"); right:SetPoint("BOTTOMRIGHT"); right:SetWidth(cap); right:SetTexCoord(.955, 1, 0, 1)
+    local middle = btn:CreateTexture(nil, "BACKGROUND")
+    middle:SetPoint("TOPLEFT", left, "TOPRIGHT"); middle:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
+    middle:SetTexCoord(.045, .955, 0, 1)
+    btn.skin = { left, middle, right }
+    btn.caption = panelFont(btn, 12, cream)
+    btn.caption:SetDrawLayer("OVERLAY", 7)
+    btn.caption:SetPoint("CENTER"); btn.caption:SetSize(width - 6, height - 4)
+    btn.caption:SetJustifyH("CENTER"); btn.caption:SetJustifyV("MIDDLE"); btn.caption:SetWordWrap(false)
+    function btn:SetText(value) self.caption:SetText(value); self.caption:Show(); paintButton(self) end
     btn:SetText(title)
+    btn:SetScript("OnEnter", function(self) self.hovered = true; paintButton(self) end)
+    btn:SetScript("OnLeave", function(self) self.hovered = false; self.pressed = false; paintButton(self) end)
+    btn:SetScript("OnMouseDown", function(self) self.pressed = true; paintButton(self) end)
+    btn:SetScript("OnMouseUp", function(self) self.pressed = false; paintButton(self) end)
+    btn:SetScript("OnEnable", paintButton); btn:SetScript("OnDisable", paintButton)
     btn:SetScript("OnClick", handler)
     return btn
 end
 
 local function frameStyle(frame)
-    frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 15 })
-    frame:SetBackdropColor(.027, .042, .055, .97)
-    frame:SetBackdropBorderColor(.31, .41, .34, 1)
+    local cuts = { 0, .18, .82, 1 }
+    local pieces = {}
+    for y = 1, 3 do
+        for x = 1, 3 do
+            local texture = frame:CreateTexture(nil, "BACKGROUND")
+            texture:SetTexture(media .. "HarvestJournal")
+            texture:SetTexCoord(cuts[x], cuts[x + 1], cuts[y], cuts[y + 1])
+            pieces[(y - 1) * 3 + x] = texture
+        end
+    end
+    local function resize(self, width, height)
+        local edge = math.min(36, width / 3, height / 3)
+        local xs, ys = { 0, edge, width - edge, width }, { 0, edge, height - edge, height }
+        for y = 1, 3 do
+            for x = 1, 3 do
+                local texture = pieces[(y - 1) * 3 + x]
+                texture:ClearAllPoints()
+                texture:SetPoint("TOPLEFT", self, "TOPLEFT", xs[x], -ys[y])
+                texture:SetSize(xs[x + 1] - xs[x], ys[y + 1] - ys[y])
+            end
+        end
+    end
+    frame:SetScript("OnSizeChanged", resize)
+    resize(frame, frame:GetWidth(), frame:GetHeight())
+end
+
+local function inset(parent, x, y, width, height, shade)
+    local frame = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    frame:SetPoint("TOPLEFT", x, y); frame:SetSize(width, height)
+    frame:SetBackdrop({ bgFile = paper, edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    frame:SetBackdropColor(shade, shade * .98, shade * .90, 1)
+    frame:SetBackdropBorderColor(.48, .38, .17, 1)
+    return frame
+end
+
+local function closeIcon(control)
+    for _, angle in ipairs({ math.pi / 4, -math.pi / 4 }) do
+        local stroke = solid(control, "OVERLAY", cream[1], cream[2], cream[3], 1)
+        stroke:SetSize(2, 14); stroke:SetPoint("CENTER"); stroke:SetRotation(angle)
+    end
 end
 
 local function savePanelPosition()
@@ -557,7 +637,7 @@ end
 local function setCollapsed(collapsed)
     local left, top = panel:GetLeft(), panel:GetTop()
     db.collapsed = collapsed == true
-    panel:SetSize(db.collapsed and 260 or 302, db.collapsed and 65 or 303)
+    panel:SetSize(db.collapsed and COMPACT_WIDTH or EXPANDED_WIDTH, db.collapsed and COMPACT_HEIGHT or EXPANDED_HEIGHT)
     if left and top then
         panel:ClearAllPoints()
         panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
@@ -570,22 +650,16 @@ local function setCollapsed(collapsed)
 end
 
 local function headerControl(tooltip, handler)
-    local control = CreateFrame("Button", nil, panel, "BackdropTemplate")
-    control:SetSize(23, 23)
-    control:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    control:SetBackdropColor(.12, .065, .035, .96)
-    control:SetBackdropBorderColor(.58, .44, .24, .95)
-    control:SetScript("OnClick", handler)
+    local control = button(panel, "", 23, 23, 0, 0, handler)
+    control:ClearAllPoints()
     control:SetScript("OnEnter", function(self)
-        self:SetBackdropColor(.27, .15, .055, 1)
-        self:SetBackdropBorderColor(.96, .72, .31, 1)
+        self.hovered = true; paintButton(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(type(tooltip) == "function" and tooltip() or tooltip)
         GameTooltip:Show()
     end)
     control:SetScript("OnLeave", function(self)
-        self:SetBackdropColor(.12, .065, .035, .96)
-        self:SetBackdropBorderColor(.58, .44, .24, .95)
+        self.hovered = false; self.pressed = false; paintButton(self)
         GameTooltip:Hide()
     end)
     return control
@@ -593,7 +667,7 @@ end
 
 local function buildPanel()
     panel = CreateFrame("Frame", "SimpleHarvestPanel", UIParent, "BackdropTemplate")
-    panel:SetSize(db.collapsed and 260 or 302, db.collapsed and 65 or 303)
+    panel:SetSize(db.collapsed and COMPACT_WIDTH or EXPANDED_WIDTH, db.collapsed and COMPACT_HEIGHT or EXPANDED_HEIGHT)
     panel:SetPoint("CENTER", UIParent, "CENTER", db.x or 445, db.y or 45)
     panel:SetClampedToScreen(true)
     panel:SetFrameStrata("DIALOG")
@@ -606,21 +680,19 @@ local function buildPanel()
         savePanelPosition()
     end)
     frameStyle(panel)
-    local title = font(panel, 20, .69, .98, .42)
-    title:SetPoint("TOPLEFT", 15, -11)
+    local title = panelFont(panel, 20)
+    title:SetPoint("TOPLEFT", 28, -17)
     title:SetText("SimpleHarvest")
     local close = headerControl("Close", function() panel:Hide() end)
-    close:SetPoint("TOPRIGHT", -7, -8)
-    local closeIcon = font(close, 17, 1, .77, .32)
-    closeIcon:SetPoint("CENTER", 0, 0)
-    closeIcon:SetText("X")
+    close:SetPoint("TOPRIGHT", -22, -16)
+    closeIcon(close)
     panel.collapse = headerControl(function() return db.collapsed and "Expand" or "Minimize" end,
         function() setCollapsed(not db.collapsed) end)
     panel.collapse:SetPoint("RIGHT", close, "LEFT", -4, 0)
-    local horizontal = solid(panel.collapse, "OVERLAY", 1, .77, .32, 1)
+    local horizontal = solid(panel.collapse, "OVERLAY", cream[1], cream[2], cream[3], 1)
     horizontal:SetSize(11, 2)
     horizontal:SetPoint("CENTER")
-    panel.collapse.vertical = solid(panel.collapse, "OVERLAY", 1, .77, .32, 1)
+    panel.collapse.vertical = solid(panel.collapse, "OVERLAY", cream[1], cream[2], cream[3], 1)
     panel.collapse.vertical:SetSize(2, 11)
     panel.collapse.vertical:SetPoint("CENTER")
     local gear = headerControl("Settings", function() options:Show() end)
@@ -629,36 +701,37 @@ local function buildPanel()
     gearIcon:SetSize(16, 16)
     gearIcon:SetPoint("CENTER")
     gearIcon:SetTexture("Interface\\AddOns\\SimpleHarvest\\Gear")
-    panel.compactStatus = font(panel, 11, .66, .73, .82)
-    panel.compactStatus:SetPoint("TOPLEFT", 15, -39)
+    panel.compactStatus = panelFont(panel, 12)
+    panel.compactStatus:SetPoint("TOPLEFT", 22, -45)
+    panel.compactStatus:SetSize(COMPACT_WIDTH - 44, 22); panel.compactStatus:SetJustifyH("CENTER")
     panel.body = CreateFrame("Frame", nil, panel)
     panel.body:SetAllPoints(panel)
     local body = panel.body
-    panel.status = font(body, 11, .66, .73, .82)
-    panel.status:SetPoint("TOPLEFT", 15, -43)
-    panel.status:SetPoint("RIGHT", -12, 0)
+    local targetBar = inset(body, 18, -48, 294, 25, .94)
+    panel.statusIcon = targetBar:CreateTexture(nil, "ARTWORK")
+    panel.statusIcon:SetSize(17, 17); panel.statusIcon:SetPoint("LEFT", 5, 0); panel.statusIcon:SetTexCoord(.07, .93, .07, .93)
+    panel.status = panelFont(targetBar, 12)
+    panel.status:SetPoint("LEFT", 29, 0); panel.status:SetSize(258, 21)
     panel.status:SetWordWrap(false)
-    local line = solid(body, "ARTWORK", .37, .73, .38, .55)
-    line:SetPoint("TOPLEFT", 15, -63)
-    line:SetSize(272, 1)
-
-    local rows = { { "time", "Session time" }, { "nodes", "Harvests" }, { "materials", "Materials" }, { "value", "Estimated value" }, { "rate", "Gold/hour" } }
-    for index, row in ipairs(rows) do
-        local y = -72 - (index - 1) * 30
-        local background = solid(body, "BACKGROUND", .055, .085, .10, index % 2 == 0 and .4 or .75)
-        background:SetPoint("TOPLEFT", 15, y)
-        background:SetSize(272, 28)
-        local label = font(body, 12, .72, .79, .82)
-        label:SetPoint("TOPLEFT", 23, y - 7)
-        label:SetText(row[2])
-        local value = font(body, 14, index >= 4 and 1 or .94, index >= 4 and .78 or .98, index >= 4 and .3 or .95)
-        value:SetPoint("TOPRIGHT", -24, y - 6)
-        value:SetJustifyH("RIGHT")
-        panel[row[1]] = value
+    local timer = inset(body, 18, -79, 294, 45, .89)
+    local timerLabel = panelFont(timer, 11)
+    timerLabel:SetPoint("TOPLEFT", 10, -6); timerLabel:SetText("Session time")
+    panel.sessionState = panelFont(timer, 13)
+    panel.sessionState:SetPoint("TOPLEFT", 10, -21)
+    panel.time = panelFont(timer, 24)
+    panel.time:SetPoint("RIGHT", -10, 0); panel.time:SetSize(170, 32); panel.time:SetJustifyH("RIGHT")
+    local metrics = { { "nodes", "Harvests" }, { "materials", "Materials" }, { "value", "Estimated value" }, { "rate", "Gold/hour" } }
+    local metricFrames = {}
+    for index, metric in ipairs(metrics) do
+        local frame = inset(body, 18 + ((index - 1) % 2) * 150, -129 - math.floor((index - 1) / 2) * 49, 144, 43, .96)
+        metricFrames[metric[1]] = frame
+        local label = panelFont(frame, 11)
+        label:SetPoint("TOP", 0, -5); label:SetSize(134, 14); label:SetJustifyH("CENTER"); label:SetText(metric[2])
+        local value = panelFont(frame, 19)
+        value:SetPoint("TOP", 0, -19); value:SetSize(134, 22); value:SetJustifyH("CENTER")
+        panel[metric[1]] = value
     end
-    local materials = CreateFrame("Frame", nil, body)
-    materials:SetPoint("TOPLEFT", 15, -132)
-    materials:SetSize(272, 28)
+    local materials = metricFrames.materials
     materials:EnableMouse(true)
     materials:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -675,12 +748,23 @@ local function buildPanel()
         GameTooltip:Show()
     end)
     materials:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    panel.breakdown = font(body, 10, .83, .88, .9)
-    panel.breakdown:SetPoint("TOPLEFT", 17, -226)
-    panel.source = font(body, 9, .60, .65, .69)
-    panel.source:SetPoint("TOPLEFT", 17, -246)
-    panel.start = button(body, "Start", 158, 28, 15, -267, startStop)
-    button(body, "Reset", 104, 28, 183, -267, function()
+    panel.professionCounts = {}
+    for index, kind in ipairs({ "herb", "ore", "skin" }) do
+        local frame = inset(body, 18 + (index - 1) * 100, -227, 94, 36, .93)
+        local icon = frame:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(14, 14); icon:SetPoint("TOPLEFT", 25, -3); icon:SetTexture(palette[kind][5]); icon:SetTexCoord(.07, .93, .07, .93)
+        local label = panelFont(frame, 11)
+        label:SetPoint("LEFT", icon, "RIGHT", 4, 0)
+        label:SetText(kind == "herb" and "Herb" or kind == "ore" and "Ore" or "Skin")
+        local count = panelFont(frame, 15)
+        count:SetPoint("TOP", 0, -18); count:SetSize(86, 18); count:SetJustifyH("CENTER")
+        panel.professionCounts[kind] = count
+    end
+    panel.source = panelFont(body, 10)
+    panel.source:SetPoint("TOPLEFT", 18, -266); panel.source:SetSize(294, 15); panel.source:SetJustifyH("CENTER")
+    panel.start = button(body, "Start", 168, 28, 24, -284, startStop)
+    panel.start.primary = true; paintButton(panel.start)
+    button(body, "Reset", 108, 28, 198, -284, function()
         local running = session.started ~= nil
         resetSession()
         if running then session.started = GetTime() end
@@ -692,7 +776,7 @@ end
 
 local function buildOptions()
     options = CreateFrame("Frame", "SimpleHarvestOptions", UIParent, "BackdropTemplate")
-    options:SetSize(338, 377)
+    options:SetSize(338, 389)
     options:SetPoint("CENTER")
     options:SetClampedToScreen(true)
     options:SetFrameStrata("DIALOG")
@@ -702,30 +786,29 @@ local function buildOptions()
     options:SetScript("OnDragStart", options.StartMoving)
     options:SetScript("OnDragStop", options.StopMovingOrSizing)
     frameStyle(options)
-    local title = font(options, 19, .69, .98, .42)
-    title:SetPoint("TOPLEFT", 15, -15)
+    local title = panelFont(options, 20)
+    title:SetPoint("TOPLEFT", 28, -17)
     title:SetText("Harvest settings")
-    local close = CreateFrame("Button", nil, options, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 0, 0)
+    local close = button(options, "", 23, 23, 0, 0, function() options:Hide() end)
+    close:ClearAllPoints(); close:SetPoint("TOPRIGHT", -22, -16); closeIcon(close)
     table.insert(UISpecialFrames, "SimpleHarvestOptions")
     local checks = { {"glow", "Node highlights"}, {"pulse", "Pulse when in range"}, {"sound", "Sound when ready"}, {"herb", "Herbs"}, {"ore", "Mining nodes"}, {"skin", "Skinnable corpses"} }
     for index, setting in ipairs(checks) do
-        local y = -45 - (index - 1) * 30
+        local y = -49 - (index - 1) * 30
         local check = CreateFrame("CheckButton", nil, options, "UICheckButtonTemplate")
         check:SetSize(25, 25)
-        check:SetPoint("TOPLEFT", 15, y)
+        check:SetPoint("TOPLEFT", 20, y)
         check:SetChecked(db[setting[1]])
         check:SetScript("OnClick", function(self) db[setting[1]] = self:GetChecked() == true end)
-        local color = palette[setting[1]] or { .85, .91, .91 }
-        local label = font(options, 12, color[1], color[2], color[3])
-        label:SetPoint("TOPLEFT", 47, y - 6)
+        local label = panelFont(options, 13)
+        label:SetPoint("TOPLEFT", 51, y - 6)
         label:SetText(setting[2])
     end
-    local hint = font(options, 10, .65, .73, .83)
-    hint:SetPoint("TOPLEFT", 17, -232)
-    hint:SetWidth(304)
+    local hint = panelFont(options, 11)
+    hint:SetPoint("TOPLEFT", 20, -233)
+    hint:SetWidth(298)
     hint:SetText("Use WoW's Interact key with Auto Loot enabled. Choose an unused key below.")
-    options.keyButton = button(options, "Interact: " .. keyText(), 304, 27, 17, -263, function(self)
+    options.keyButton = button(options, "Interact: " .. keyText(), 298, 29, 20, -266, function(self)
         if InCombatLockdown() then say("Change your keybind outside combat.") return end
         self:SetText("Press an unused key (Esc cancels)")
         options:EnableKeyboard(true)
@@ -763,8 +846,9 @@ local function buildOptions()
         self:SetPropagateKeyboardInput(true)
         self.keyButton:SetText("Interact: " .. keyText())
     end)
-    button(options, "Enable interact + auto loot", 304, 28, 17, -303, function() enableGameControls(true) end)
-    button(options, "Done", 304, 28, 17, -338, function() options:Hide() end)
+    button(options, "Enable interact + auto loot", 298, 29, 20, -305, function() enableGameControls(true) end)
+    local done = button(options, "Done", 298, 29, 20, -340, function() options:Hide() end)
+    done.primary = true; paintButton(done)
     options:Hide()
 end
 
